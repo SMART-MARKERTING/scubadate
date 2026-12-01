@@ -1,0 +1,12 @@
+{
+  "name": "scubadate",
+  "private": true,
+  "description": "ScubaDate.com: Scuba Steve's dating archive with accounts, comments and the Dive Log.",
+  "scripts": {
+    "dev": "wrangler pages dev public --d1 SCUBA_DB=scubadate-local --persist-to .wrangler/state",
+    "deploy": "wrangler pages deploy public"
+  },
+  "devDependencies": {
+    "wrangler": "^3.114.0"
+  }
+}

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gallery | ScubaDate.com</title>
+<meta name="description" content="Photos from the Scuba Steve archive.">
+<link rel="canonical" href="https://scubadate.com/gallery/">
+<link rel="stylesheet" href="/assets/style.css">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<meta property="og:image" content="https://scubadate.com/assets/scuba-steve.jpg">
+</head>
+<body>
+<header class="site">
+  <div class="inner">
+    <a class="brand" href="/"><img class="logo" src="/assets/scuba-steve-logo.png" alt="Scuba Steve" width="60" height="60"><span>ScubaDate.com<small>How to Pick Up Girls</small></span></a>
+    <nav class="tabs"><a href="/">Home</a><a href="/category/for-guys/">For Guys</a><a href="/category/for-girls/">For Girls</a><a href="/category/bars-and-clubs/">Bars &amp; Clubs</a><a href="/category/stories/">Stories</a><a href="/dive-log/">Dive Log</a><a href="/gallery/" class=on>Gallery</a><a href="/about-me/">About Me</a><a class="acct" href="/join/">Sign In</a></nav>
+  </div>
+</header>
+<div class="layout">
+  <main><h1 class="page-title">Gallery</h1>
+<p class="lede">Photos from the archive. Tap any one to see it full size.</p>
+<div class="grid"><a class="tile pic" href="/photos/night-out.jpg" data-img="/photos/night-out.jpg" data-title="Night out">
+  <span class="thumb"><img src="/photos/night-out-thumb.jpg" alt="Night out" loading="lazy"></span>
+  <span class="cap">Night out</span></a><a class="tile pic" href="/wp-content/uploads/2009/02/conch-player.jpg" data-img="/wp-content/uploads/2009/02/conch-player.jpg" data-post="/for-guys/use-your-special-sauce-sparingly/" data-title="Use Your Special Sauce Sparingly">
+  <span class="thumb"><img src="/wp-content/uploads/2009/02/conch-player.jpg" alt="Use Your Special Sauce Sparingly" loading="lazy"></span>
+  <span class="cap">Use Your Special Sauce Sparingly</span></a><a class="tile pic" href="/wp-content/uploads/2009/02/friend-zone-diagram.jpg" data-img="/wp-content/uploads/2009/02/friend-zone-diagram.jpg" data-post="/videos/dating-4-ways-to-get-out-of-the-friend-zone/" data-title="Dating: 4 Ways to Get Out of the “FRIEND ZONE”">
+  <span class="thumb"><img src="/wp-content/uploads/2009/02/friend-zone-diagram.jpg" alt="Dating: 4 Ways to Get Out of the “FRIEND ZONE”" loading="lazy"></span>
+  <span class="cap">Dating: 4 Ways to Get Out of the “FRIEND ZONE”</span></a><a class="tile pic" href="/wp-content/uploads/2009/02/seductive-eyes-girl.jpg" data-img="/wp-content/uploads/2009/02/seductive-eyes-girl.jpg" data-post="/for-guys/dating-5-ways-to-tell-shes-interested-in-you/" data-title="Dating: 5 Ways to Tell She’s Interested in You">
+  <span class="thumb"><img src="/wp-content/uploads/2009/02/seductive-eyes-girl-201x300.jpg" alt="Dating: 5 Ways to Tell She’s Interested in You" loading="lazy"></span>
+  <span class="cap">Dating: 5 Ways to Tell She’s Interested in You</span></a></div>
+<div class="lb" id="lb" hidden><div class="lb-in"><button class="lb-x" aria-label="Close">×</button><div class="lb-media"></div>
+<p class="lb-cap"></p></div></div>
+<script>
+(function(){
+  var lb=document.getElementById('lb'),media=lb.querySelector('.lb-media'),cap=lb.querySelector('.lb-cap');
+  function close(){lb.hidden=true;media.innerHTML='';document.body.style.overflow='';}
+  document.querySelectorAll('.tile').forEach(function(t){t.addEventListener('click',function(e){
+    e.preventDefault();media.innerHTML='';
+    if(t.dataset.yt){var f=document.createElement('iframe');f.src='https://www.youtube-nocookie.com/embed/'+t.dataset.yt+'?autoplay=1';
+      f.allow='autoplay; encrypted-media; picture-in-picture';f.allowFullscreen=true;media.appendChild(f);media.className='lb-media v';}
+    else{var i=document.createElement('img');i.src=t.dataset.img;i.alt=t.dataset.title;media.appendChild(i);media.className='lb-media';}
+    cap.textContent='';var b=document.createElement('b');b.textContent=t.dataset.title;cap.appendChild(b);
+    if(t.dataset.post){var a=document.createElement('a');a.href=t.dataset.post;a.textContent='Read the post →';cap.appendChild(a);}
+    lb.hidden=false;document.body.style.overflow='hidden';});});
+  lb.addEventListener('click',function(e){if(e.target===lb||e.target.classList.contains('lb-x'))close();});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!lb.hidden)close();});
+})();
+</script></main>
+  <aside>
+    <section class="box"><h2>Categories</h2><ul class="cats"><li><a href="/category/for-guys/">For Guys</a><span>54</span></li><li><a href="/category/for-girls/">For Girls</a><span>4</span></li><li><a href="/category/bars-and-clubs/">Bars &amp; Clubs</a><span>19</span></li><li><a href="/category/everyday-life/">Everyday Life</a><span>8</span></li><li><a href="/category/style-and-fitness/">Style &amp; Fitness</a><span>7</span></li><li><a href="/category/stories/">Stories</a><span>8</span></li></ul></section>
+    <section class="box"><h2>More</h2><ul class="cats"><li><a href="/dive-log/">Dive Log: Your Stories</a></li><li><a href="/gallery/">Gallery</a></li><li><a href="/about-me/">About Scuba Steve</a></li></ul></section>
+  </aside>
+</div>
+<footer class="site"><div class="inner">© 2008–2009 ScubaDate.com · Archived posts by Scuba Steve</div></footer>
+<script src="/assets/community.js"></script>
+</body>
+</html>
