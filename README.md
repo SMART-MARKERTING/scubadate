@@ -1,13 +1,19 @@
 # ScubaDate.com
 
+**Putting it live? Read [STEVE-START-HERE.md](STEVE-START-HERE.md).**
+
 Scuba Steve's 2008 to 2009 dating archive, plus a simple community:
 
-- **Accounts.** Sign up with a username and password, or Sign in with Google.
-- **Comments.** Signed in readers can comment on every post.
+- **Accounts.** Sign up with email, password and a display name, or Continue with Google.
+- **Email list.** An unchecked "email me" box on sign up. Opt ins are saved with a timestamp.
+  Admins download the list as a CSV, and new signups can be pushed to a CRM by webhook.
+- **Comments.** Signed in readers comment on every post. Only display names show, never emails.
 - **Dive Log.** Readers post their own dating stories at `/dive-log/`, and others comment on them.
+- **Phone friendly.** Sticky header with a Menu button and 48px tap rows. Tested on every page
+  at iPhone SE, iPhone 13, Pixel 7 and Galaxy S9+ sizes.
 
-It's plain static HTML in `public/` with one small API in `functions/`. It runs on
-Cloudflare Pages with a free D1 database. No build step.
+Plain static HTML in `public/` plus one small API in `functions/`. Runs on Cloudflare Pages
+with a free Cloudflare D1 database. No build step.
 
 ## What's where
 
@@ -15,45 +21,60 @@ Cloudflare Pages with a free D1 database. No build step.
 | --- | --- |
 | `public/` | The whole site. Every page is a static `index.html`. |
 | `public/assets/style.css` | All styling. Colors live at the top in `:root`. |
-| `public/assets/community.js` | Sign in, comments and Dive Log in the browser. |
+| `public/assets/community.js` | Sign in, comments, Dive Log and the phone menu. |
 | `public/join/` | Sign up and sign in page. |
-| `public/dive-log/` | Reader stories list. `dive-log/story/?id=N` shows one story. |
-| `functions/_scuba.js` | The API: accounts, Google sign in, comments, stories. |
+| `public/dive-log/` | Reader stories. `dive-log/story/?id=N` shows one story. |
+| `functions/_scuba.js` | The API: accounts, Google sign in, comments, stories, email export. |
 | `functions/api/scuba/[[path]].js` | Routes every `/api/scuba/*` request to `_scuba.js`. |
 | `public/_redirects` | Old WordPress URLs pointed at their new homes. |
 
-## Put it online (Cloudflare Pages)
+## Settings (Cloudflare Pages > Settings)
 
-1. **Create the database.** Cloudflare dashboard > Storage & Databases > D1 > Create.
-   Name it `scubadate`. Leave it empty. The tables build themselves on the first visit.
-2. **Create the site.** Workers & Pages > Create > Pages > Connect to Git, pick this repo.
-   - Framework preset: None
-   - Build command: leave blank
-   - Build output directory: `public`
-3. **Connect the database.** Your Pages project > Settings > Bindings > Add > D1 database.
-   Variable name `SCUBA_DB`, database `scubadate`. Add it for Production and Preview.
-4. **Redeploy** (Deployments > ... > Retry deployment) so the binding takes effect.
-5. **Add your domain.** Custom domains > Set up a domain > `scubadate.com`.
+| Name | Kind | What it does |
+| --- | --- | --- |
+| `SCUBA_DB` | D1 binding | **Required.** The database. Tables create themselves. |
+| `SCUBA_ADMINS` | Variable | Comma separated admin emails. Admins delete anything and download the email list. |
+| `SCUBA_SIGNUP_WEBHOOK` | Variable | Optional. Each new account is POSTed here as JSON for a CRM. |
+| `GOOGLE_CLIENT_ID` | Variable | Optional. Turns on Continue with Google (with the secret). |
+| `GOOGLE_CLIENT_SECRET` | Secret | Optional. See step 7 of the start guide. |
 
-That's it. Sign up works right away. Google sign in turns on once you add the keys below.
+Redeploy after changing any of them.
 
-## Turn on "Sign in with Google"
+## The database
 
-1. Go to <https://console.cloud.google.com/apis/credentials> and create a project if you need one.
-2. Configure the OAuth consent screen: External, app name ScubaDate, your support email. Publish it.
-3. Create credentials > OAuth client ID > Web application.
-   - Authorized redirect URI: `https://scubadate.com/api/scuba/auth/google/callback`
-   - Add your `*.pages.dev` address the same way if you want it to work there too.
-4. In Cloudflare: Pages project > Settings > Variables and secrets. Add
-   - `GOOGLE_CLIENT_ID` (plain text)
-   - `GOOGLE_CLIENT_SECRET` (secret)
-5. Redeploy. The Google button shows up on `/join/` by itself.
+One D1 database with four tables:
 
-## Moderation
+- `users`: email (unique), name, password hash, google_sub, marketing_opt_in, opt_in_at, source, created_at
+- `sessions`: sign in sessions, 60 days
+- `comments`: page, user, body. Story comments use the page `story:<id>`
+- `stories`: Dive Log posts
 
-Set `SCUBA_ADMINS` to a comma separated list of usernames, like `scubasteve,mykoal`.
-Those accounts get a Delete link on every comment and story. Everyone else can only
-delete their own.
+Comment page keys are paths relative to the site root, like `/for-guys/the-naked-man/`, so data
+from the mykoal.com/scuba-steve copy lines up with this site exactly.
+
+### Moving data between databases
+
+Same code, same tables, so a straight copy works. From a folder with this repo, logged in with
+`npx wrangler login`:
+
+```bash
+# from the old site's Cloudflare account
+npx wrangler d1 export OLD_DB_NAME --remote --no-schema --output scubadate-data.sql
+# into the new one (a fresh database that has had at least one visit)
+npx wrangler d1 execute scubadate --remote --file scubadate-data.sql
+```
+
+Back up any time with `npx wrangler d1 export scubadate --remote --output backup.sql`.
+
+## Signup webhook payload
+
+```json
+{ "email": "jane@gmail.com", "name": "Jane", "marketing_opt_in": true,
+  "opt_in_at": "2026-12-01T06:24:13Z", "source": "scubadate_signup",
+  "site": "scubadate.com", "created_at": "2026-12-01T06:24:13Z" }
+```
+
+`source` is `scubadate_signup` or `scubadate_google_signup`.
 
 ## Run it on your computer
 
@@ -63,9 +84,7 @@ npm run dev
 ```
 
 Open <http://localhost:8788>. It uses a local database, so nothing touches the live site.
-To try Google sign in locally, put the two Google keys in a `.dev.vars` file
-(`GOOGLE_CLIENT_ID=...` one per line) and add `http://localhost:8788/api/scuba/auth/google/callback`
-as a redirect URI in Google.
+For local Google or admin testing, put settings in a `.dev.vars` file, one `NAME=value` per line.
 
 ## API
 
@@ -75,10 +94,10 @@ All under `/api/scuba/`. JSON in, JSON out. The session is an HttpOnly cookie.
 | --- | --- | --- |
 | GET | `config` | `{ google, ready }` |
 | GET | `me` | The signed in user or `null` |
-| POST | `signup` | `{ username, password }` |
-| POST | `login` | `{ username, password }` |
+| POST | `signup` | `{ email, password, name, optin }` |
+| POST | `login` | `{ email, password }` |
 | POST | `logout` | Ends the session |
-| GET | `auth/google?next=/path` | Starts Google sign in |
+| GET | `auth/google?next=/path&optin=1` | Starts Google sign in |
 | GET | `comments?page=/for-guys/the-naked-man/` | Comments for a page |
 | POST | `comments` | `{ page, body }` (signed in) |
 | DELETE | `comments/:id` | Your own, or any if admin |
@@ -86,6 +105,8 @@ All under `/api/scuba/`. JSON in, JSON out. The session is an HttpOnly cookie.
 | GET | `stories/:id` | One story |
 | POST | `stories` | `{ title, body }` (signed in) |
 | DELETE | `stories/:id` | Your own, or any if admin |
+| GET | `admin/emails.csv` | Opted in emails as CSV. `?all=1` for everyone. Admins only |
 
-Passwords are hashed with PBKDF2. Comment and story text is always shown as plain text,
-so nobody can inject HTML or scripts.
+Passwords are hashed with PBKDF2. Emails are never returned by public endpoints. Comment and
+story text is always shown as plain text, so nobody can inject HTML or scripts. Google accounts
+link to an existing account with the same verified email instead of making a duplicate.

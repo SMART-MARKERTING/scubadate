@@ -7,7 +7,10 @@
  *
  * Optional environment variables (Cloudflare Pages > Settings > Variables):
  *   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET  turn on "Sign in with Google"
- *   SCUBA_ADMINS  comma separated usernames that can delete any post/comment
+ *   SCUBA_ADMINS  comma separated admin emails. Admins can delete any post or
+ *                 comment and download the email list.
+ *   SCUBA_SIGNUP_WEBHOOK  optional URL. Every new account is POSTed there as
+ *                 JSON (email, name, marketing_opt_in, ...) for a CRM.
  */
 
 const SESSION_COOKIE = "scuba_session";
@@ -19,18 +22,21 @@ const LIMITS = {
   comment: 2000,
   storyTitle: 120,
   storyBody: 10000,
-  username: [3, 24],
+  name: [2, 30],
   password: [6, 200],
 };
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL,
     pass_salt TEXT,
     pass_hash TEXT,
     google_sub TEXT UNIQUE,
-    email TEXT,
+    marketing_opt_in INTEGER NOT NULL DEFAULT 0,
+    opt_in_at TEXT,
+    source TEXT NOT NULL,
     created_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS sessions (
@@ -89,7 +95,8 @@ export async function handle(context) {
   }
 }
 
-async function dispatch({ request, env, params }) {
+async function dispatch(context) {
+  const { request, env, params } = context;
   const parts = [].concat(params.path || []).filter(Boolean);
   const route = parts.join("/");
   const method = request.method;
@@ -101,11 +108,12 @@ async function dispatch({ request, env, params }) {
     const user = await currentUser(request, env);
     return json({ user: user ? publicUser(user, env) : null });
   }
-  if (route === "signup" && method === "POST") return signup(request, env);
+  if (route === "signup" && method === "POST") return signup(context);
   if (route === "login" && method === "POST") return login(request, env);
   if (route === "logout" && method === "POST") return logout(request, env);
   if (route === "auth/google" && method === "GET") return googleStart(request, env);
-  if (route === "auth/google/callback" && method === "GET") return googleCallback(request, env);
+  if (route === "auth/google/callback" && method === "GET") return googleCallback(context);
+  if (route === "admin/emails.csv" && method === "GET") return exportEmails(request, env);
 
   if (route === "comments" && method === "GET") return listComments(request, env);
   if (route === "comments" && method === "POST") return addComment(request, env);
@@ -127,18 +135,21 @@ async function dispatch({ request, env, params }) {
 
 /* ---------- accounts ---------- */
 
-async function signup(request, env) {
-  const { username, password } = await readJson(request);
-  const name = cleanUsername(username);
-  const pass = String(password || "");
+async function signup(context) {
+  const { request, env } = context;
+  const input = await readJson(request);
+  const email = cleanEmail(input.email);
+  const name = cleanName(input.name);
+  const pass = String(input.password || "");
+  const optIn = input.optin === true;
   if (pass.length < LIMITS.password[0]) {
     throw new HttpError(400, `Password needs at least ${LIMITS.password[0]} characters.`);
   }
   if (pass.length > LIMITS.password[1]) throw new HttpError(400, "That password is too long.");
 
   const d1 = await db(env);
-  const taken = await d1.prepare("SELECT id FROM users WHERE username = ?").bind(name).first();
-  if (taken) throw new HttpError(409, "That username is taken. Try another one.");
+  const taken = await d1.prepare("SELECT pass_hash FROM users WHERE email = ?").bind(email).first();
+  if (taken) throw new HttpError(409, emailTakenMessage(taken));
 
   const salt = randomHex(16);
   const hash = await hashPassword(pass, salt);
@@ -146,31 +157,37 @@ async function signup(request, env) {
   try {
     user = await d1
       .prepare(
-        "INSERT INTO users (username, pass_salt, pass_hash, created_at) VALUES (?, ?, ?, ?) RETURNING *",
+        `INSERT INTO users (email, name, pass_salt, pass_hash, marketing_opt_in, opt_in_at, source, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'email', ?) RETURNING *`,
       )
-      .bind(name, salt, hash, now())
+      .bind(email, name, salt, hash, optIn ? 1 : 0, optIn ? now() : null, now())
       .first();
   } catch (err) {
-    if (String(err).includes("UNIQUE")) throw new HttpError(409, "That username is taken. Try another one.");
+    if (String(err).includes("UNIQUE")) throw new HttpError(409, "That email already has an account. Sign in instead.");
     throw err;
   }
+  announceSignup(context, user);
   return startSession(request, env, user, 201);
 }
 
+function emailTakenMessage(row) {
+  return row && !row.pass_hash
+    ? "That email signed up with Google. Tap Sign in with Google."
+    : "That email already has an account. Sign in instead.";
+}
+
 async function login(request, env) {
-  const { username, password } = await readJson(request);
-  const name = String(username || "").trim();
+  const input = await readJson(request);
+  const email = String(input.email || "").trim().toLowerCase();
   const d1 = await db(env);
-  const user = name
-    ? await d1.prepare("SELECT * FROM users WHERE username = ?").bind(name).first()
-    : null;
+  const user = email ? await d1.prepare("SELECT * FROM users WHERE email = ?").bind(email).first() : null;
   const ok =
-    user && user.pass_hash && (await hashPassword(String(password || ""), user.pass_salt)) === user.pass_hash;
+    user && user.pass_hash && (await hashPassword(String(input.password || ""), user.pass_salt)) === user.pass_hash;
   if (!ok) {
     if (user && !user.pass_hash) {
       throw new HttpError(401, "This account uses Google. Tap Sign in with Google.");
     }
-    throw new HttpError(401, "Wrong username or password.");
+    throw new HttpError(401, "Wrong email or password.");
   }
   return startSession(request, env, user, 200);
 }
@@ -216,7 +233,7 @@ async function requireUser(request, env) {
 }
 
 function publicUser(user, env) {
-  return { id: user.id, username: user.username, admin: isAdmin(user, env) };
+  return { id: user.id, name: user.name, email: user.email, admin: isAdmin(user, env) };
 }
 
 function isAdmin(user, env) {
@@ -224,19 +241,51 @@ function isAdmin(user, env) {
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  return admins.includes(String(user.username).toLowerCase());
+  return admins.includes(String(user.email).toLowerCase());
 }
 
-function cleanUsername(raw) {
-  const name = String(raw || "").trim();
-  const [min, max] = LIMITS.username;
+function cleanEmail(raw) {
+  const email = String(raw || "").trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    throw new HttpError(400, "Enter a real email address.");
+  }
+  return email;
+}
+
+function cleanName(raw) {
+  const name = String(raw || "")
+    .replace(/[\u0000-\u001f\u007f<>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const [min, max] = LIMITS.name;
   if (name.length < min || name.length > max) {
-    throw new HttpError(400, `Usernames are ${min} to ${max} characters.`);
+    throw new HttpError(400, `Display name is ${min} to ${max} characters.`);
   }
-  if (!/^[A-Za-z0-9_.]+$/.test(name)) {
-    throw new HttpError(400, "Use letters, numbers, dots or underscores only.");
-  }
+  if (name.includes("@")) throw new HttpError(400, "Pick a display name, not an email. It shows on your comments.");
   return name;
+}
+
+/* Fire and forget: hand a new signup to a CRM if SCUBA_SIGNUP_WEBHOOK is set. */
+function announceSignup(context, user) {
+  const url = context.env.SCUBA_SIGNUP_WEBHOOK;
+  if (!url) return;
+  const lead = {
+    email: user.email,
+    name: user.name,
+    marketing_opt_in: Boolean(user.marketing_opt_in),
+    opt_in_at: user.opt_in_at,
+    source: user.source === "google" ? "scubadate_google_signup" : "scubadate_signup",
+    site: new URL(context.request.url).hostname,
+    created_at: user.created_at,
+  };
+  const send = fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(lead),
+  })
+    .then((res) => { if (!res.ok) console.error("signup webhook failed", res.status); })
+    .catch((err) => console.error("signup webhook error", err));
+  if (context.waitUntil) context.waitUntil(send);
 }
 
 async function hashPassword(password, salt) {
@@ -273,6 +322,7 @@ function safeNext(raw) {
 async function googleStart(request, env) {
   const url = new URL(request.url);
   const next = safeNext(url.searchParams.get("next"));
+  const optin = url.searchParams.get("optin") === "1";
   if (!googleEnabled(env)) return redirect(addQuery(next, "auth_error", "google_off"));
 
   const state = randomHex(16);
@@ -284,11 +334,12 @@ async function googleStart(request, env) {
   auth.searchParams.set("state", state);
   auth.searchParams.set("prompt", "select_account");
 
-  const payload = encodeURIComponent(JSON.stringify({ state, next }));
+  const payload = encodeURIComponent(JSON.stringify({ state, next, optin }));
   return redirect(auth.toString(), { "Set-Cookie": cookie(request, OAUTH_COOKIE, payload, 600) });
 }
 
-async function googleCallback(request, env) {
+async function googleCallback(context) {
+  const { request, env } = context;
   const url = new URL(request.url);
   let saved = {};
   try {
@@ -329,7 +380,14 @@ async function googleCallback(request, env) {
     return fail("google_token");
   }
 
-  const user = await findOrCreateGoogleUser(env, claims);
+  if (!claims.email || claims.email_verified === false) return fail("google_email");
+  let user;
+  try {
+    user = await findOrCreateGoogleUser(context, claims, saved.optin === true);
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 409) return fail("google_conflict");
+    throw err;
+  }
   const session = await startSession(request, env, user, 200);
   const headers = new Headers({ Location: next, "Cache-Control": "no-store" });
   headers.append("Set-Cookie", session.headers.get("Set-Cookie"));
@@ -337,33 +395,52 @@ async function googleCallback(request, env) {
   return new Response(null, { status: 302, headers });
 }
 
-async function findOrCreateGoogleUser(env, claims) {
-  const d1 = await db(env);
-  const existing = await d1.prepare("SELECT * FROM users WHERE google_sub = ?").bind(claims.sub).first();
-  if (existing) return existing;
+async function findOrCreateGoogleUser(context, claims, optIn) {
+  const d1 = await db(context.env);
+  const bySub = await d1.prepare("SELECT * FROM users WHERE google_sub = ?").bind(claims.sub).first();
+  if (bySub) return optIn ? markOptIn(d1, bySub) : bySub;
 
-  const seed =
-    String(claims.given_name || (claims.email || "").split("@")[0] || "diver")
-      .replace(/[^A-Za-z0-9_.]/g, "")
-      .slice(0, 18) || "diver";
-  const base = seed.length >= 3 ? seed : `${seed}diver`;
-  for (let i = 0; i < 20; i++) {
-    const candidate = i === 0 ? base : `${base}${Math.floor(Math.random() * 9000) + 100}`;
-    try {
-      const user = await d1
-        .prepare(
-          "INSERT INTO users (username, google_sub, email, created_at) VALUES (?, ?, ?, ?) RETURNING *",
-        )
-        .bind(candidate, claims.sub, claims.email || null, now())
-        .first();
-      if (user) return user;
-    } catch (err) {
-      if (!String(err).includes("UNIQUE")) throw err;
-      const raced = await d1.prepare("SELECT * FROM users WHERE google_sub = ?").bind(claims.sub).first();
-      if (raced) return raced;
-    }
+  const email = String(claims.email).toLowerCase();
+  const byEmail = await d1.prepare("SELECT * FROM users WHERE email = ?").bind(email).first();
+  if (byEmail) {
+    // Same verified email already signed up with a password: link Google to it.
+    if (byEmail.google_sub) throw new HttpError(409, "That email is linked to a different Google account.");
+    const linked = await d1
+      .prepare("UPDATE users SET google_sub = ? WHERE id = ? RETURNING *")
+      .bind(claims.sub, byEmail.id)
+      .first();
+    return optIn ? markOptIn(d1, linked) : linked;
   }
-  throw new HttpError(500, "Couldn't create your account. Try again.");
+
+  const name =
+    String(claims.given_name || claims.name || email.split("@")[0])
+      .replace(/[\u0000-\u001f\u007f<>@]/g, "")
+      .trim()
+      .slice(0, LIMITS.name[1]) || "Diver";
+  try {
+    const user = await d1
+      .prepare(
+        `INSERT INTO users (email, name, google_sub, marketing_opt_in, opt_in_at, source, created_at)
+         VALUES (?, ?, ?, ?, ?, 'google', ?) RETURNING *`,
+      )
+      .bind(email, name.length >= LIMITS.name[0] ? name : `${name} Diver`, claims.sub, optIn ? 1 : 0, optIn ? now() : null, now())
+      .first();
+    announceSignup(context, user);
+    return user;
+  } catch (err) {
+    if (!String(err).includes("UNIQUE")) throw err;
+    const raced = await d1.prepare("SELECT * FROM users WHERE google_sub = ?").bind(claims.sub).first();
+    if (raced) return raced;
+    throw new HttpError(409, "That email already has an account.");
+  }
+}
+
+async function markOptIn(d1, user) {
+  if (user.marketing_opt_in) return user;
+  return d1
+    .prepare("UPDATE users SET marketing_opt_in = 1, opt_in_at = ? WHERE id = ? RETURNING *")
+    .bind(now(), user.id)
+    .first();
 }
 
 function decodeJwt(token) {
@@ -392,7 +469,7 @@ async function listComments(request, env) {
   const d1 = await db(env);
   const { results } = await d1
     .prepare(
-      `SELECT comments.id, comments.body, comments.created_at, comments.user_id, users.username
+      `SELECT comments.id, comments.body, comments.created_at, comments.user_id, users.name
        FROM comments JOIN users ON users.id = comments.user_id
        WHERE comments.page = ? ORDER BY comments.id ASC LIMIT 500`,
     )
@@ -416,7 +493,7 @@ async function addComment(request, env) {
     .prepare("INSERT INTO comments (page, user_id, body, created_at) VALUES (?, ?, ?, ?) RETURNING *")
     .bind(page, user.id, body, now())
     .first();
-  return json({ comment: { ...row, username: user.username } }, 201);
+  return json({ comment: { ...row, name: user.name } }, 201);
 }
 
 /* ---------- Dive Log stories ---------- */
@@ -427,7 +504,7 @@ async function listStories(request, env) {
     .prepare(
       `SELECT stories.id, stories.title, substr(stories.body, 1, 280) AS excerpt,
               length(stories.body) > 280 AS more, stories.created_at, stories.user_id,
-              users.username,
+              users.name,
               (SELECT count(*) FROM comments WHERE comments.page = 'story:' || stories.id) AS comment_count
        FROM stories JOIN users ON users.id = stories.user_id
        ORDER BY stories.id DESC LIMIT 200`,
@@ -441,7 +518,7 @@ async function getStory(env, rawId) {
   const d1 = await db(env);
   const story = await d1
     .prepare(
-      `SELECT stories.*, users.username FROM stories JOIN users ON users.id = stories.user_id
+      `SELECT stories.*, users.name FROM stories JOIN users ON users.id = stories.user_id
        WHERE stories.id = ?`,
     )
     .bind(id)
@@ -460,7 +537,7 @@ async function addStory(request, env) {
     .prepare("INSERT INTO stories (user_id, title, body, created_at) VALUES (?, ?, ?, ?) RETURNING *")
     .bind(user.id, title, body, now())
     .first();
-  return json({ story: { ...story, username: user.username } }, 201);
+  return json({ story: { ...story, name: user.name } }, 201);
 }
 
 async function deleteOwned(request, env, table, rawId) {
@@ -476,6 +553,36 @@ async function deleteOwned(request, env, table, rawId) {
   }
   await d1.batch(statements);
   return json({ ok: true });
+}
+
+/* ---------- admin: email list ---------- */
+
+async function exportEmails(request, env) {
+  const user = await requireUser(request, env);
+  if (!isAdmin(user, env)) throw new HttpError(403, "Admins only.");
+  const everyone = new URL(request.url).searchParams.get("all") === "1";
+  const d1 = await db(env);
+  const { results } = await d1
+    .prepare(
+      `SELECT email, name, marketing_opt_in, opt_in_at, source, created_at FROM users
+       ${everyone ? "" : "WHERE marketing_opt_in = 1"} ORDER BY id`,
+    )
+    .all();
+  const cols = ["email", "name", "marketing_opt_in", "opt_in_at", "source", "created_at"];
+  const cell = (v) => {
+    let t = v == null ? "" : String(v);
+    if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; // stop spreadsheet formula injection
+    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const csv = [cols.join(","), ...results.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\n");
+  const day = new Date().toISOString().slice(0, 10);
+  return new Response(csv + "\n", {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="scubadate-emails-${everyone ? "all" : "opted-in"}-${day}.csv"`,
+      "Cache-Control": "no-store",
+    },
+  });
 }
 
 /* ---------- helpers ---------- */

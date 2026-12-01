@@ -1,6 +1,6 @@
 /* ScubaDate community: sign in, comments and the Dive Log.
    Talks to /api/scuba/* (functions/_scuba.js). Works under any base path,
-   so the same file runs at mykoal.com/ and at a site root. */
+   so the same file runs at mykoal.com/scuba-steve/ and at a site root. */
 (function () {
   "use strict";
 
@@ -93,7 +93,9 @@
   }
 
   var AUTH_ERRORS = {
-    google_off: "Google sign in isn't switched on yet. Use a username and password for now.",
+    google_off: "Google sign in isn't switched on yet. Use your email for now.",
+    google_email: "Your Google account needs a verified email. Use your email instead.",
+    google_conflict: "That email is already linked to a different account. Sign in with your email.",
     google_cancelled: "Google sign in was cancelled.",
     google_state: "That Google sign in expired. Try again.",
     google_token: "Google sign in didn't go through. Try again.",
@@ -111,17 +113,70 @@
   }
 
   function mountHeader(user) {
-    var link = document.querySelector(".tabs .acct");
+    var link = document.querySelector(".bar .acct");
     if (!link) return;
     if (!user) {
       link.href = joinUrl();
       return;
     }
     var box = el("span", { class: "acct acct-in" }, [
-      el("span", { class: "acct-name", text: user.username }),
+      el("button", {
+        type: "button",
+        class: "acct-av",
+        title: "Signed in as " + user.name,
+        "aria-label": "Account menu for " + user.name,
+        onclick: function () { if (menuBtn && getComputedStyle(menuBtn).display !== "none") toggleMenu(); },
+        text: user.name.charAt(0),
+      }),
+      el("span", { class: "acct-name", text: user.name }),
       el("button", { type: "button", class: "acct-out", onclick: signOut, text: "Sign out" }),
     ]);
     link.replaceWith(box);
+    if (nav) {
+      nav.appendChild(
+        el("div", { class: "menu-acct" }, [
+          el("span", {}, ["Signed in as ", el("b", { text: user.name })]),
+          el("button", { type: "button", class: "acct-out", onclick: signOut, text: "Sign out" }),
+        ]),
+      );
+    }
+    if (user.admin) {
+      var dl = API + "admin/emails.csv";
+      if (nav) nav.appendChild(el("a", { class: "admin-link", href: dl, text: "Download email list" }));
+    }
+  }
+
+  /* ---------- phone menu ---------- */
+
+  var menuBtn = document.querySelector(".menu-btn");
+  var nav = document.getElementById("site-menu");
+
+  function toggleMenu(force) {
+    if (!menuBtn || !nav) return;
+    var open = typeof force === "boolean" ? force : !nav.classList.contains("open");
+    nav.classList.toggle("open", open);
+    menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    var label = menuBtn.querySelector(".menu-txt");
+    if (label) label.textContent = open ? "Close" : "Menu";
+  }
+
+  if (menuBtn && nav) {
+    menuBtn.addEventListener("click", function () { toggleMenu(); });
+    nav.addEventListener("click", function (ev) {
+      if (ev.target.closest("a")) toggleMenu(false);
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && nav.classList.contains("open")) {
+        toggleMenu(false);
+        menuBtn.focus();
+      }
+    });
+    document.addEventListener("click", function (ev) {
+      if (nav.classList.contains("open") && !ev.target.closest("header.site")) toggleMenu(false);
+    });
+    window.addEventListener("resize", function () {
+      if (getComputedStyle(menuBtn).display === "none") toggleMenu(false);
+    });
   }
 
   /* ---------- comments ---------- */
@@ -144,7 +199,7 @@
         list.appendChild(
           el("li", { class: "cm" }, [
             el("p", { class: "cm-head" }, [
-              el("b", { text: c.username }),
+              el("b", { text: c.name }),
               el("span", { text: niceDate(c.created_at) }),
               canDelete &&
                 el("button", {
@@ -178,7 +233,7 @@
       var status = el("span", { class: "cm-status", "aria-live": "polite" });
       var btn = el("button", { type: "submit", class: "btn", text: "Post comment" });
       var form = el("form", { class: "cm-form" }, [
-        el("p", { class: "cm-as" }, ["Commenting as ", el("b", { text: user.username })]),
+        el("p", { class: "cm-as" }, ["Commenting as ", el("b", { text: user.name })]),
         box,
         el("div", { class: "cm-row" }, [btn, status]),
       ]);
@@ -215,7 +270,7 @@
     host.innerHTML = "";
 
     if (user) {
-      host.appendChild(notice("You're signed in as " + user.username + "."));
+      host.appendChild(notice("You're signed in as " + user.name + "."));
       host.appendChild(el("p", {}, [el("a", { class: "btn", href: next, text: "Keep going" })]));
       return;
     }
@@ -228,31 +283,44 @@
 
     var tabUp = el("button", { type: "button", role: "tab", text: "Create account" });
     var tabIn = el("button", { type: "button", role: "tab", text: "Sign in" });
-    var user_ = el("input", { id: "j-user", name: "username", autocomplete: "username", required: true, minlength: 3, maxlength: 24, autocapitalize: "none", spellcheck: "false" });
+    var email = el("input", { id: "j-email", name: "email", type: "email", autocomplete: "email", required: true, maxlength: 254, autocapitalize: "none", spellcheck: "false", inputmode: "email" });
+    var name = el("input", { id: "j-name", name: "name", autocomplete: "nickname", maxlength: 30, placeholder: "Shows on your comments" });
+    var nameRow = el("div", {}, [el("label", { for: "j-name", text: "Display name" }), name]);
     var pass = el("input", { id: "j-pass", name: "password", type: "password", required: true, minlength: 6 });
     var hint = el("small", { class: "j-hint" });
+    var optin = el("input", { id: "j-optin", type: "checkbox" });
+    var optRow = el("label", { class: "j-optin", for: "j-optin" }, [
+      optin,
+      el("span", { text: "Email me new Dive Log stories and dating tips from ScubaDate. Unsubscribe anytime." }),
+    ]);
     var submit = el("button", { type: "submit", class: "btn j-submit" });
     var status = el("p", { class: "cm-status", "aria-live": "polite" });
 
     var form = el("form", { class: "j-form" }, [
-      el("label", { for: "j-user", text: "Username" }),
-      user_,
+      el("label", { for: "j-email", text: "Email" }),
+      email,
+      nameRow,
       el("label", { for: "j-pass", text: "Password" }),
       pass,
       hint,
+      optRow,
       submit,
       status,
     ]);
 
     function setMode(m) {
       mode = m;
-      tabUp.className = m === "signup" ? "on" : "";
-      tabIn.className = m === "signin" ? "on" : "";
-      tabUp.setAttribute("aria-selected", m === "signup");
-      tabIn.setAttribute("aria-selected", m === "signin");
-      submit.textContent = m === "signup" ? "Create account" : "Sign in";
-      pass.setAttribute("autocomplete", m === "signup" ? "new-password" : "current-password");
-      hint.textContent = m === "signup" ? "3 to 24 letters, numbers, dots or underscores. Password needs 6+ characters." : "";
+      var up = m === "signup";
+      tabUp.className = up ? "on" : "";
+      tabIn.className = up ? "" : "on";
+      tabUp.setAttribute("aria-selected", up);
+      tabIn.setAttribute("aria-selected", !up);
+      nameRow.hidden = !up;
+      optRow.hidden = !up;
+      name.required = up;
+      submit.textContent = up ? "Create account" : "Sign in";
+      pass.setAttribute("autocomplete", up ? "new-password" : "current-password");
+      hint.textContent = up ? "6 or more characters. We never show your email publicly." : "";
       status.textContent = "";
     }
     tabUp.addEventListener("click", function () { setMode("signup"); });
@@ -262,10 +330,12 @@
       ev.preventDefault();
       submit.disabled = true;
       status.textContent = mode === "signup" ? "Creating your account…" : "Signing you in…";
-      api(mode === "signup" ? "signup" : "login", {
-        method: "POST",
-        body: { username: user_.value.trim(), password: pass.value },
-      })
+      var body = { email: email.value.trim(), password: pass.value };
+      if (mode === "signup") {
+        body.name = name.value.trim();
+        body.optin = optin.checked;
+      }
+      api(mode === "signup" ? "signup" : "login", { method: "POST", body: body })
         .then(function () { location.href = next; })
         .catch(function (e) {
           status.textContent = friendly(e);
@@ -273,19 +343,23 @@
         });
     });
 
-    var google = config.google
-      ? el("div", { class: "j-google" }, [
-          el("a", { class: "g-btn", href: API + "auth/google?next=" + encodeURIComponent(next) }, [
-            el("span", { class: "g-logo", "aria-hidden": "true", text: "G" }),
-            "Sign in with Google",
-          ]),
-          el("p", { class: "j-or" }, [el("span", { text: "or use a username" })]),
-        ])
-      : null;
+    var google = null;
+    if (config.google) {
+      var gBase = API + "auth/google?next=" + encodeURIComponent(next);
+      var gLink = el("a", { class: "g-btn", href: gBase }, [
+        el("span", { class: "g-logo", "aria-hidden": "true", text: "G" }),
+        "Continue with Google",
+      ]);
+      gLink.addEventListener("click", function () {
+        // Carry the email opt in through Google sign up.
+        gLink.href = gBase + (mode === "signup" && optin.checked ? "&optin=1" : "");
+      });
+      google = el("div", { class: "j-google" }, [gLink, el("p", { class: "j-or" }, [el("span", { text: "or use your email" })])]);
+    }
 
     host.appendChild(errBox);
-    host.appendChild(google);
     host.appendChild(el("div", { class: "j-tabs", role: "tablist" }, [tabUp, tabIn]));
+    host.appendChild(google);
     host.appendChild(form);
     host.appendChild(
       el("p", { class: "j-fine", text: "By joining you confirm you're 18 or older and agree to keep it respectful. No real names of people in your stories, please." }),
@@ -332,7 +406,7 @@
             btn.disabled = false;
           });
       });
-      host.appendChild(el("div", { class: "dl-compose" }, [el("p", {}, ["Signed in as ", el("b", { text: user.username }), ". Got a story?"]), open, form]));
+      host.appendChild(el("div", { class: "dl-compose" }, [el("p", {}, ["Signed in as ", el("b", { text: user.name }), ". Got a story?"]), open, form]));
     } else {
       host.appendChild(
         el("div", { class: "dl-compose" }, [
@@ -354,7 +428,7 @@
             el("article", { class: "card" }, [
               el("h2", {}, [el("a", { href: href, text: s.title })]),
               el("p", { class: "meta" }, [
-                niceDate(s.created_at) + " by " + s.username,
+                niceDate(s.created_at) + " by " + s.name,
                 s.comment_count ? el("span", { class: "chip", text: s.comment_count + (s.comment_count === 1 ? " comment" : " comments") }) : null,
               ]),
               el("p", { text: s.excerpt.replace(/\s+/g, " ") + (s.more ? "…" : "") }),
@@ -389,7 +463,7 @@
           el("article", { class: "post" }, [
             el("h1", { text: s.title }),
             el("p", { class: "meta" }, [
-              niceDate(s.created_at) + " by " + s.username + " ",
+              niceDate(s.created_at) + " by " + s.name + " ",
               el("a", { class: "chip", href: BASE + "dive-log/", text: "Dive Log" }),
               canDelete &&
                 el("button", {
